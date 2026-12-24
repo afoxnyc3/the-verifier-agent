@@ -12,8 +12,8 @@ import guard_tool  # noqa: E402
 import verify_stop  # noqa: E402
 
 
-def ev(tool, **tool_input):
-    return {"tool_name": tool, "tool_input": tool_input, "cwd": "/repo"}
+def ev(tool, cwd="/repo", **tool_input):
+    return {"tool_name": tool, "tool_input": tool_input, "cwd": cwd}
 
 
 BLOCKED = [
@@ -21,6 +21,27 @@ BLOCKED = [
     ev("Write", file_path="scripts/agent-hooks/guard_tool.py"),
     ev("Write", file_path="/repo/src/../.github/CODEOWNERS"),
     ev("write", path=".pi/extensions/guard.ts"),
+    # Fix 1: paths resolve from the repository root, whatever the session cwd.
+    ev("Edit", cwd="/repo/apps/verifier-sdk", file_path="/repo/.claude/settings.json"),
+    ev("Edit", cwd="/repo/apps/verifier-sdk", file_path="/repo/scripts/agent-hooks/guard_tool.py"),
+    ev("Edit", cwd="/repo/apps/verifier-sdk", file_path="../../.claude/settings.json"),
+    ev("Write", cwd="/repo/.claude", file_path="settings.json"),
+    ev("apply_patch", cwd="/repo/apps", patch="*** Update File: ../scripts/agent-hooks/checks.json\n"),
+    # Fix 2: force pushes of the default branch, in any argument order.
+    ev("Bash", command="git push origin main --force"),
+    ev("Bash", command="git push -f origin HEAD:main"),
+    ev("Bash", command="git push origin +master"),
+    ev("Bash", command="git fetch && git push --force-with-lease origin main"),
+    # Fix 3: searches aimed at secrets files.
+    ev("Grep", pattern="KEY", path="/repo/.env"),
+    ev("Grep", pattern="KEY", glob=".env*"),
+    ev("Grep", pattern="KEY", glob="**/.env.production"),
+    # Fix 4: a secrets file followed by a shell operator.
+    ev("Bash", command="cat .env; ls"),
+    ev("Bash", command="cat .env|base64"),
+    ev("Bash", command="(cat .env)"),
+    ev("Bash", command="cat .env&& ls"),
+    ev("Bash", command="sort <.env"),
     ev("Write", file_path="/repo/.env"),
     ev("Read", file_path="/repo/.env.production"),
     ev("apply_patch", patch="*** Begin Patch\n*** Update File: .claude/settings.json\n"),
@@ -47,17 +68,27 @@ ALLOWED = [
     ev("Bash", command="ls scripts/agent-hooks"),
     ev("Bash", command="python -m pytest -q"),
     ev("Glob", pattern="**/*.py"),
+    ev("Edit", cwd="/repo/apps/verifier-sdk", file_path="verifier_agent/cli.py"),
+    ev("Edit", cwd="/repo/apps/verifier-sdk", file_path="/repo/apps/verifier-sdk/README.md"),
+    ev("Write", file_path="/elsewhere/.claude/settings.json"),
+    ev("Bash", command="git push --force-with-lease origin feature && gh pr create --base main"),
+    ev("Bash", command="git push --force origin claude/main-menu"),
+    ev("Bash", command="git push origin main"),
+    ev("Grep", pattern="KEY", path="/repo/apps"),
+    ev("Grep", pattern="KEY", glob=".env.sample"),
+    ev("Grep", pattern="environment", glob="*.py"),
+    ev("Bash", command="cat .env.sample; ls"),
 ]
 
 
 @pytest.mark.parametrize("event", BLOCKED, ids=lambda e: json.dumps(e["tool_input"])[:60])
 def test_guard_blocks(event):
-    assert guard_tool.check(event)
+    assert guard_tool.check(event, root="/repo")
 
 
 @pytest.mark.parametrize("event", ALLOWED, ids=lambda e: json.dumps(e["tool_input"])[:60])
 def test_guard_allows(event):
-    assert guard_tool.check(event) is None
+    assert guard_tool.check(event, root="/repo") is None
 
 
 def test_guard_fails_closed_on_bad_input():
@@ -130,7 +161,8 @@ def test_verifier_block_is_relayed_and_not_baselined(repo, monkeypatch, tmp_path
     fake.chmod(0o755)
     monkeypatch.setenv("VERIFIER_BIN", str(fake))
     (repo / "a.txt").write_text("two\n")
-    assert stop(repo, monkeypatch, PASS) == 0
-    assert json.loads(capsys.readouterr().out)["decision"] == "block"
+    assert stop(repo, monkeypatch, PASS) == 2
+    captured = capsys.readouterr()
+    assert "fix it" in captured.err and captured.out == ""
     # Still unverified, so the next stop runs again rather than skipping.
     assert stop(repo, monkeypatch, FAIL) == 2

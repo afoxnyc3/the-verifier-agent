@@ -4,11 +4,13 @@ Deterministic guardrails for the builder agent. Standard library Python, no inst
 
 | Script | When | What it does |
 |---|---|---|
-| `guard_tool.py` | Before each tool call | Blocks edits to guardrail paths (`.claude/`, `.codex/`, `.pi/extensions/`, `scripts/agent-hooks/`, `.github/`), any access to `.env` files, and a short list of destructive shell commands. Fails closed. |
+| `guard_tool.py` | Before each tool call | Blocks edits to guardrail paths (`.claude/`, `.codex/`, `.pi/extensions/`, `scripts/agent-hooks/`, `.github/`), reads, writes and searches of `.env` files (by Read, Edit, Write, Grep and shell), and a short list of destructive shell commands. Fails closed. |
 | `verify_stop.py --baseline` | Session start | Records the state of the working tree. |
-| `verify_stop.py` | When the builder tries to stop | Skips if nothing changed. Otherwise runs the checks in `checks.json`; a failure sends the builder back. If they pass, runs the independent verifier (`apps/verifier-sdk`) and relays its decision. |
+| `verify_stop.py` | When the builder tries to stop | Skips if nothing changed. Otherwise runs the checks in `checks.json`; a failure sends the builder back. If they pass, runs the independent verifier (`apps/verifier-sdk`); if it blocks, its feedback goes back to the builder. |
 
-Both scripts read the hook event as JSON on stdin and block with exit code 2 and a reason on stderr. Claude Code is wired in `.claude/settings.json`. Any other harness that can spawn a process before a tool call and at the end of a turn can call the same two scripts.
+Both scripts read the hook event as JSON on stdin. Exit 0 allows; exit 2 blocks, with the reason on stderr. Claude Code is wired in `.claude/settings.json`.
+
+Another harness can call `guard_tool.py` as it is, given `tool_name`, `tool_input` and `cwd`. `verify_stop.py` needs more: the verifier step reads Claude Code's Stop event fields (`last_assistant_message`, `transcript_path`, `stop_hook_active`, `session_id`), so an adapter for another harness must supply equivalents.
 
 ## Roles
 

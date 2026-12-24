@@ -10,7 +10,11 @@ At Stop:
   2. Run the fast checks in checks.json. A failure blocks the stop (exit 2)
      and the failing output goes back to the builder.
   3. If the checks pass and the verifier is installed, hand the same hook
-     event to `verifier stop-hook` and relay its decision.
+     event to `verifier stop-hook`. If it blocks, its feedback goes back to
+     the builder the same way (exit 2, reason on stderr).
+
+Contract for any harness: exit 0 lets the agent stop; exit 2 blocks it and
+stderr holds the reason.
 
 Standard library only. Missing tools are skipped with a note, never an error,
 so a fresh container without the virtualenv still lets the agent stop.
@@ -114,12 +118,12 @@ def find_verifier(root: Path) -> str | None:
     return str(candidate) if candidate.exists() else None
 
 
-def run_verifier(root: Path, raw_event: str) -> bool:
-    """Relay the verifier's decision on stdout. Return True if it blocked the stop."""
+def run_verifier(root: Path, raw_event: str) -> str | None:
+    """Run the verifier. Return its feedback if it blocked the stop, else None."""
     binary = find_verifier(root)
     if not binary:
         note("verifier not installed; skipping the independent check")
-        return False
+        return None
     try:
         result = subprocess.run(
             [binary, "stop-hook"], input=raw_event, capture_output=True, text=True,
@@ -127,17 +131,16 @@ def run_verifier(root: Path, raw_event: str) -> bool:
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         note(f"verifier did not complete ({exc}); allowing stop")
-        return False
+        return None
     if result.stderr.strip():
         print(result.stderr.strip(), file=sys.stderr)
-    out = result.stdout.strip()
-    if not out:
-        return False
-    print(out)
     try:
-        return json.loads(out).get("decision") == "block"
+        decision = json.loads(result.stdout)
     except json.JSONDecodeError:
-        return False
+        return None
+    if isinstance(decision, dict) and decision.get("decision") == "block":
+        return str(decision.get("reason") or "The verifier blocked the stop without giving a reason.")
+    return None
 
 
 def main(argv: list[str]) -> int:
@@ -165,8 +168,10 @@ def main(argv: list[str]) -> int:
         print(failure, file=sys.stderr)
         return 2
 
-    if run_verifier(root, raw):
-        return 0  # the verifier's block decision is already on stdout
+    feedback = run_verifier(root, raw)
+    if feedback:
+        print(feedback, file=sys.stderr)
+        return 2
 
     state.write_text(current)
     return 0
