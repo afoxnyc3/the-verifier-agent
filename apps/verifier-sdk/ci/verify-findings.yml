@@ -92,6 +92,7 @@ jobs:
           VERIFIER_STATE_DIR: ${{ runner.temp }}/verifier
           GH_TOKEN: ""
         run: |
+          mkdir -p "$RUNNER_TEMP/verifier"
           set +e
           trusted/apps/verifier-sdk/.venv/bin/verifier findings \
             --findings findings/findings.json --sha "$SHA" --cwd pr \

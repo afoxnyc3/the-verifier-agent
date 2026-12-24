@@ -137,7 +137,7 @@ The verifier never sees a finding's severity, confidence, suggested fix or sourc
 
 Checks execute pull request code, so they only run when `--sandbox-prefix` is given. Without it, checks are skipped and those findings go to the model. `--unsafe-no-sandbox` runs them directly and is for local use only.
 
-The prefix is any command that runs its arguments in isolation, and it must be the last option on the command line. `ci/sandbox.Dockerfile` builds an image for the Docker form shown above. A check only settles a finding when the tool itself reports a clean result: a sandbox that fails to start, a timeout or a crash is "inconclusive" and falls through to the model.
+The prefix is any command that runs its arguments in isolation, and it must be the last option on the command line. `ci/sandbox.Dockerfile` builds an image for the Docker form shown above. When a finding was merged from several sources, a check can confirm it but cannot refute it, because the check speaks for only one of the claims; the model is asked instead. A check only settles a finding when the tool itself reports a clean result: a sandbox that fails to start, a timeout or a crash is "inconclusive" and falls through to the model.
 
 ### Install in CI
 

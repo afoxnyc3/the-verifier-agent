@@ -255,9 +255,13 @@ def cmd_findings(args: argparse.Namespace) -> int:
         summary = render_summary(report)
         payload = json.dumps(report.model_dump(), indent=2)
         if args.report_out:
-            Path(args.report_out).write_text(payload, encoding="utf-8")
+            out = Path(args.report_out)
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text(payload, encoding="utf-8")
         if args.summary_out:
-            with open(args.summary_out, "a", encoding="utf-8") as stream:
+            out = Path(args.summary_out)
+            out.parent.mkdir(parents=True, exist_ok=True)
+            with open(out, "a", encoding="utf-8") as stream:
                 stream.write(summary)
         append_run_log(_log_path(args), run_record(report))
         print(payload if args.json else summary)

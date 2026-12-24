@@ -246,6 +246,28 @@ def test_an_inconclusive_check_falls_through_to_the_model(run, local_sandbox):
     assert len(fake.prompts) == 1 and report.findings[0].check["state"] == "inconclusive"
 
 
+def test_a_clean_check_cannot_dismiss_the_other_claims_of_a_merged_finding(run, local_sandbox):
+    # A critical claim with no check overlaps a finding whose pytest check passes.
+    serious = finding("F1", severity="critical")
+    minor = finding("F2", title="test_passes is broken", severity="low", description="the test fails",
+                    check={"kind": "pytest", "test": "test_app.py::test_passes"})
+    report, fake = run([serious, minor], FakeAgent(CONFIRM), sandbox=local_sandbox)
+    assert len(report.findings) == 1 and len(fake.prompts) == 1  # merged, and the model was asked
+    result = report.findings[0]
+    assert (result.verdict, result.settled_by, result.severity) == ("confirmed", "model", "critical")
+    assert result.check["state"] == "refuted" and "merged claims" in result.check["detail"]
+    assert report.status == "changes_requested"
+
+
+def test_a_failing_check_still_confirms_a_merged_finding(run, local_sandbox):
+    serious = finding("F1", severity="critical")
+    failing = finding("F2", title="test_fails is broken", severity="low", description="the test fails",
+                      check={"kind": "pytest", "test": "test_app.py::test_fails"})
+    report, fake = run([serious, failing], sandbox=local_sandbox)
+    assert fake.prompts == [] and report.findings[0].settled_by == "check"
+    assert (report.findings[0].verdict, report.status) == ("confirmed", "changes_requested")
+
+
 # --- Step 7: the decision table, the summary and the commands ---
 
 def _result(verdict, severity):
@@ -291,6 +313,18 @@ def test_cli_exit_codes_report_and_run_log(repo, tmp_path, monkeypatch):
     assert records[0]["sha"] == sha and records[0]["prompt_version"] and records[0]["model"]
     assert json.loads((tmp_path / "report.json").read_text())["status"] == "blocked"
     assert (tmp_path / "summary.md").read_text().count("## Findings verifier") == 3
+
+
+def test_cli_creates_missing_output_folders(repo, tmp_path, monkeypatch):
+    root, sha = repo
+    path = write_findings(tmp_path / "f.json", sha, [finding()])
+    out = tmp_path / "not" / "yet" / "there"
+    monkeypatch.setattr(review, "run_locked_agent", FakeAgent(REFUTE))
+    code = cli.main(["findings", "--findings", str(path), "--cwd", str(root), "--report-out", str(out / "report.json"),
+                     "--log-file", str(out / "log" / "runs.jsonl"), "--summary-out", str(out / "sum" / "summary.md")])
+    assert code == 0
+    assert json.loads((out / "report.json").read_text())["status"] == "verified"
+    assert (out / "log" / "runs.jsonl").exists() and (out / "sum" / "summary.md").exists()
 
 
 def test_cli_turns_any_crash_into_blocked(repo, tmp_path, monkeypatch):

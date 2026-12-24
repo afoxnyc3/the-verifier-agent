@@ -220,8 +220,14 @@ async def run_pipeline(config: PipelineConfig) -> Report:
             for_model.append(finding)
             continue
         outcome = await asyncio.to_thread(settle, finding, root, config.sandbox)
-        if outcome.state == "inconclusive":
+        # A check speaks for the one claim it was written for. On a merged
+        # finding it may confirm (one true claim is enough to stand), but a
+        # clean result must not dismiss the other claims unread.
+        partial = outcome.state == "refuted" and len(finding.merged_ids) > 1
+        if outcome.state == "inconclusive" or partial:
             notes[finding.id] = _check_record(outcome)
+            if partial:
+                notes[finding.id]["detail"] += " (covers one of several merged claims, so the model was asked)"
             for_model.append(finding)
             continue
         results.append(FindingResult(**_base(finding), verdict=outcome.state, settled_by="check",
