@@ -1,0 +1,8 @@
+# Agent guardrails. Changes here need the owner's review.
+# This only has effect once branch protection on main requires
+# review from code owners.
+/.claude/             @afoxnyc3
+/.codex/              @afoxnyc3
+/.pi/                 @afoxnyc3
+/scripts/agent-hooks/ @afoxnyc3
+/.github/             @afoxnyc3

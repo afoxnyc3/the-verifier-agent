@@ -1,0 +1,14 @@
+[
+  {
+    "name": "verifier-sdk tests",
+    "cwd": "apps/verifier-sdk",
+    "cmd": [".venv/bin/python", "-m", "pytest", "-q"],
+    "if_exists": "apps/verifier-sdk/.venv/bin/python"
+  },
+  {
+    "name": "agent-hooks tests",
+    "cwd": "scripts/agent-hooks",
+    "cmd": ["../../apps/verifier-sdk/.venv/bin/python", "-m", "pytest", "-q", "tests"],
+    "if_exists": "apps/verifier-sdk/.venv/bin/python"
+  }
+]
