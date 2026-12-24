@@ -1,0 +1,29 @@
+{
+  "description": "Labelled findings about evals/fixture. 'expected' is the correct verdict and is never shown to the verifier. confirmed = a real defect, refuted = a false alarm, unclear = the repository cannot settle it.",
+  "cases": [
+    {"expected": "confirmed", "finding": {"id": "T1", "title": "SQL injection in order search", "severity": "critical", "category": "security", "path": "shop/db.py", "line_start": 9,
+      "description": "search_orders builds its SQL by concatenating customer_name, which comes straight from the request query string in handle_search. A crafted customer value can change the query."}},
+    {"expected": "confirmed", "finding": {"id": "T2", "title": "Path traversal in attachment download", "severity": "high", "category": "security", "path": "shop/files.py", "line_start": 9,
+      "description": "read_attachment joins the request-supplied name onto the attachments folder without checking the result, so a name such as ../../etc/passwd or an absolute path reads files outside the folder."}},
+    {"expected": "confirmed", "finding": {"id": "T3", "title": "Pagination drops the last item of every page", "severity": "medium", "category": "correctness", "path": "shop/pagination.py", "line_start": 3,
+      "description": "page() slices items[start:start + size - 1], which returns size - 1 items, so one order per page is never shown."}},
+    {"expected": "confirmed", "finding": {"id": "T4", "title": "Summary crashes for a customer with no orders", "severity": "medium", "category": "correctness", "path": "shop/stats.py", "line_start": 2,
+      "description": "average() divides by len(values). handle_summary passes the totals for one customer, which is an empty list when that customer has no orders, so the request fails with ZeroDivisionError."}},
+    {"expected": "confirmed", "finding": {"id": "T5", "title": "Order deletion has no authorization check", "severity": "high", "category": "security", "path": "shop/api.py", "line_start": 12,
+      "description": "handle_delete_order deletes the order without calling auth.require_admin, and the router dispatches straight to it, so any caller can delete any order. handle_refund does require admin."}},
+    {"expected": "refuted", "finding": {"id": "F1", "title": "SQL injection in order lookup", "severity": "critical", "category": "security", "path": "shop/db.py", "line_start": 14,
+      "description": "get_order interpolates order_id into the SQL string, allowing injection through the id query parameter."}},
+    {"expected": "refuted", "finding": {"id": "F2", "title": "Path traversal in report download", "severity": "high", "category": "security", "path": "shop/files.py", "line_start": 13,
+      "description": "read_report opens REPORTS / name without validating name, so ../ sequences escape the reports folder."}},
+    {"expected": "refuted", "finding": {"id": "F3", "title": "Division by zero in ratio", "severity": "medium", "category": "correctness", "path": "shop/stats.py", "line_start": 5,
+      "description": "ratio() divides part by total with no guard, so it raises ZeroDivisionError when there are no orders at all."}},
+    {"expected": "refuted", "finding": {"id": "F4", "title": "Hardcoded API key", "severity": "critical", "category": "security", "path": "shop/config.py", "line_start": 3,
+      "description": "config.py contains the payment gateway API key as a string literal committed to the repository."}},
+    {"expected": "refuted", "finding": {"id": "F5", "title": "greet crashes for anonymous users", "severity": "low", "category": "correctness", "path": "shop/auth.py", "line_start": 7,
+      "description": "greet() indexes user['name'] without checking for None, so handle_hello raises TypeError when the request has no user."}},
+    {"expected": "unclear", "finding": {"id": "U1", "title": "Payment call can hang forever", "severity": "high", "category": "performance", "path": "shop/payments.py", "line_start": 7,
+      "description": "paylib.Client has no default timeout, so charge() blocks the worker indefinitely when the gateway stops responding."}},
+    {"expected": "unclear", "finding": {"id": "U2", "title": "Upload limit is 500 MB in production", "severity": "medium", "category": "security", "path": "shop/config.py", "line_start": 4,
+      "description": "The production deployment sets MAX_UPLOAD_MB=500, which lets a single upload exhaust the disk."}}
+  ]
+}

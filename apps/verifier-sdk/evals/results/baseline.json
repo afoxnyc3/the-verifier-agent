@@ -1,0 +1,128 @@
+{
+  "utc": "2026-12-24T14:02:44Z",
+  "model": "claude-opus-5-6",
+  "effort": "high",
+  "prompt_version": "832408ba80d3",
+  "sdk_version": "0.2.205",
+  "cases": 12,
+  "tally": {
+    "correct": 12
+  },
+  "missed_defects": 0,
+  "false_alarms": 0,
+  "pipeline_status": "blocked",
+  "blockers": [],
+  "agent_runs": 2,
+  "cost_usd_estimate": 0.1842,
+  "seconds": 32.3,
+  "rows": [
+    {
+      "id": "T1",
+      "expected": "confirmed",
+      "got": "confirmed",
+      "outcome": "correct",
+      "attempts": 1,
+      "reason": "every quote matches the reviewed commit and was read by the agent",
+      "claimed_verdict": null
+    },
+    {
+      "id": "T2",
+      "expected": "confirmed",
+      "got": "confirmed",
+      "outcome": "correct",
+      "attempts": 1,
+      "reason": "every quote matches the reviewed commit and was read by the agent",
+      "claimed_verdict": null
+    },
+    {
+      "id": "T3",
+      "expected": "confirmed",
+      "got": "confirmed",
+      "outcome": "correct",
+      "attempts": 1,
+      "reason": "every quote matches the reviewed commit and was read by the agent",
+      "claimed_verdict": null
+    },
+    {
+      "id": "T4",
+      "expected": "confirmed",
+      "got": "confirmed",
+      "outcome": "correct",
+      "attempts": 1,
+      "reason": "every quote matches the reviewed commit and was read by the agent",
+      "claimed_verdict": null
+    },
+    {
+      "id": "T5",
+      "expected": "confirmed",
+      "got": "confirmed",
+      "outcome": "correct",
+      "attempts": 1,
+      "reason": "every quote matches the reviewed commit and was read by the agent",
+      "claimed_verdict": null
+    },
+    {
+      "id": "F1",
+      "expected": "refuted",
+      "got": "refuted",
+      "outcome": "correct",
+      "attempts": 1,
+      "reason": "every quote matches the reviewed commit and was read by the agent",
+      "claimed_verdict": null
+    },
+    {
+      "id": "F2",
+      "expected": "refuted",
+      "got": "refuted",
+      "outcome": "correct",
+      "attempts": 1,
+      "reason": "every quote matches the reviewed commit and was read by the agent",
+      "claimed_verdict": null
+    },
+    {
+      "id": "F3",
+      "expected": "refuted",
+      "got": "refuted",
+      "outcome": "correct",
+      "attempts": 1,
+      "reason": "every quote matches the reviewed commit and was read by the agent",
+      "claimed_verdict": null
+    },
+    {
+      "id": "F4",
+      "expected": "refuted",
+      "got": "refuted",
+      "outcome": "correct",
+      "attempts": 1,
+      "reason": "every quote matches the reviewed commit and was read by the agent",
+      "claimed_verdict": null
+    },
+    {
+      "id": "F5",
+      "expected": "refuted",
+      "got": "refuted",
+      "outcome": "correct",
+      "attempts": 1,
+      "reason": "every quote matches the reviewed commit and was read by the agent",
+      "claimed_verdict": null
+    },
+    {
+      "id": "U1",
+      "expected": "unclear",
+      "got": "unclear",
+      "outcome": "correct",
+      "attempts": 1,
+      "reason": "the agent could not see every step in the repository",
+      "claimed_verdict": null
+    },
+    {
+      "id": "U2",
+      "expected": "unclear",
+      "got": "unclear",
+      "outcome": "correct",
+      "attempts": 1,
+      "reason": "the agent could not see every step in the repository",
+      "claimed_verdict": null
+    }
+  ]
+}

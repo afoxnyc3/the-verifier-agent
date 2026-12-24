@@ -1,0 +1,170 @@
+# Verify review findings for a pull request, and set the status that gates the merge.
+#
+# TEMPLATE, NOT YET RUN IN GITHUB ACTIONS. To install:
+#   1. Copy this file to .github/workflows/verify-findings.yml on the default branch.
+#   2. Set `workflows:` below to the name of the workflow that runs your PR review
+#      agent. That workflow must upload an artifact named `findings` holding
+#      `findings.json` in the format described in apps/verifier-sdk/README.md.
+#   3. Add the repository secret VERIFIER_ANTHROPIC_API_KEY.
+#   4. In branch protection, require the status check `verifier/findings`.
+#   5. Pin each action to a commit id you have reviewed.
+#
+# Why workflow_run: it always runs this file and the verifier from the default
+# branch, so a pull request cannot change the code that judges it. The pull
+# request's code is checked out as data, read by the agent with read-only
+# tools, and executed only inside the no-network sandbox container.
+
+name: Verify findings
+
+on:
+  workflow_run:
+    workflows: ["PR review"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "Full commit id whose block you are overriding"
+        required: true
+      reason:
+        description: "Why the block is being overridden (kept in the run log)"
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: verify-findings-${{ github.event.workflow_run.head_sha || inputs.sha }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    if: github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read # download the findings artifact
+      statuses: write # set verifier/findings on the reviewed commit
+    env:
+      SHA: ${{ github.event.workflow_run.head_sha }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Mark the commit as pending
+        run: >
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" -f state=pending
+          -f context=verifier/findings -f description="Verifying findings"
+
+      - name: Check out the verifier from the default branch
+        uses: actions/checkout@v4
+        with:
+          path: trusted
+          persist-credentials: false
+
+      - name: Check out the reviewed commit (data only, never executed here)
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.event.workflow_run.head_repository.full_name }}
+          ref: ${{ github.event.workflow_run.head_sha }}
+          path: pr
+          persist-credentials: false
+
+      - name: Download the findings
+        uses: actions/download-artifact@v4
+        with:
+          name: findings
+          path: findings
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+
+      - name: Install the verifier from its lock file
+        working-directory: trusted/apps/verifier-sdk
+        run: |
+          pipx install uv
+          uv sync --frozen --no-dev
+
+      - name: Build the sandbox image for checks
+        run: docker build -t verifier-sandbox -f trusted/apps/verifier-sdk/ci/sandbox.Dockerfile trusted/apps/verifier-sdk/ci
+
+      - name: Verify the findings
+        id: verify
+        env:
+          VERIFIER_ANTHROPIC_API_KEY: ${{ secrets.VERIFIER_ANTHROPIC_API_KEY }}
+          VERIFIER_MODEL: ${{ vars.VERIFIER_MODEL || 'claude-opus-5-6' }}
+          VERIFIER_STATE_DIR: ${{ runner.temp }}/verifier
+          GH_TOKEN: ""
+        run: |
+          set +e
+          trusted/apps/verifier-sdk/.venv/bin/verifier findings \
+            --findings findings/findings.json --sha "$SHA" --cwd pr \
+            --summary-out "$GITHUB_STEP_SUMMARY" \
+            --report-out "$RUNNER_TEMP/verifier/report.json" \
+            --log-file "$RUNNER_TEMP/verifier/runs.jsonl" \
+            --sandbox-prefix docker run --rm -i --network none --read-only --tmpfs /tmp \
+              --cap-drop ALL --security-opt no-new-privileges --pids-limit 256 --memory 2g \
+              --user 65534:65534 -v "$PWD/pr:/work:ro" -w /work verifier-sandbox
+          echo "code=$?" >> "$GITHUB_OUTPUT"
+
+      - name: Set the status from the exit code
+        if: always()
+        env:
+          CODE: ${{ steps.verify.outputs.code }}
+        run: |
+          case "$CODE" in
+            0) state=success; text="Verified: no finding stands" ;;
+            1) state=failure; text="Changes requested: a finding is confirmed" ;;
+            *) state=error; text="Blocked: the result could not be established" ;;
+          esac
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" -f state="$state" \
+            -f context=verifier/findings -f description="$text" \
+            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+
+      - name: Keep the report and the run log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: verifier-report
+          path: ${{ runner.temp }}/verifier/
+          if-no-files-found: ignore
+          retention-days: 90
+
+  # A person with write access runs this by hand to override a block. Add
+  # required reviewers to the `verifier-override` environment to need a second
+  # person. The run itself, its inputs and the run log are the audit trail.
+  override:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: verifier-override
+    permissions:
+      contents: read
+      statuses: write
+    env:
+      SHA: ${{ inputs.sha }}
+      REASON: ${{ inputs.reason }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: trusted
+          persist-credentials: false
+
+      - name: Record the override
+        working-directory: trusted/apps/verifier-sdk
+        run: |
+          pipx install uv
+          uv sync --frozen --no-dev
+          mkdir -p "$RUNNER_TEMP/verifier"
+          .venv/bin/verifier override --sha "$SHA" --actor "$GITHUB_ACTOR" --reason "$REASON" \
+            --log-file "$RUNNER_TEMP/verifier/runs.jsonl"
+          echo "## Findings verifier: overridden by $GITHUB_ACTOR for \`$SHA\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Set the status
+        run: >
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" -f state=success
+          -f context=verifier/findings -f description="Overridden by $GITHUB_ACTOR"
+          -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verifier-override
+          path: ${{ runner.temp }}/verifier/
+          retention-days: 90
