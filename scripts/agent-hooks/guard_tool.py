@@ -37,12 +37,14 @@ SECRET_GLOB = re.compile(r"\.env(?!\.(sample|example)\b)")
 DESTRUCTIVE = (
     (re.compile(r"\brm\s+(-[a-zA-Z]*\s+)*-[a-zA-Z]*[rR][a-zA-Z]*\s+(-[a-zA-Z]*\s+)*(/|~|\$HOME|\.|\.\.|\*)(\s|$)"),
      "recursive delete of the root, home or working directory"),
+    (re.compile(r"\bgit\s+reset\s+--hard\s+origin/(main|master)\b.*&&.*\bgit\s+push\b"),
+     "reset and push of the default branch"),
     (re.compile(r"--no-verify\b"), "skipping git hooks with --no-verify"),
 )
 
 SEGMENT_SPLIT = re.compile(r"[;&|\n]+")
-FORCE_FLAG = re.compile(r"(^|\s)(--force(-with-lease)?(=\S*)?|-f|\+(main|master))(\s|$)")
-DEFAULT_BRANCH = re.compile(r"(?<![\w/.-])\+?(\S+:)?(main|master)(?![\w/.-])")
+FORCE_FLAG = re.compile(r"(^|\s)(--force(-with-lease)?(=\S*)?|-[a-zA-Z]*f[a-zA-Z]*|\+\S+)(\s|$)")
+DEFAULT_BRANCH = re.compile(r"(?<![\w/.-])\+?(\S+:)?((refs/)?heads/)?(main|master)(?![\w/.-])")
 
 
 def force_pushes_default_branch(command: str) -> bool:
