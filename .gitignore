@@ -57,6 +57,8 @@ ENV/
 # Astral uv
 .uv/
 uv.lock
+# The verifier is installed in CI from this lock file, so it is tracked.
+!apps/verifier-sdk/uv.lock
 
 # Ruff / mypy / pytest
 .ruff_cache/

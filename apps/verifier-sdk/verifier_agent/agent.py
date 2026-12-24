@@ -11,6 +11,7 @@ Identity is established three ways:
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 from dataclasses import dataclass, field
@@ -90,7 +91,8 @@ class VerifierConfig:
     model: str = field(default_factory=lambda: os.environ.get("VERIFIER_MODEL", DEFAULT_MODEL))
     effort: str = "high"
     max_turns: int = 40
-    max_budget_usd: float | None = None
+    max_budget_usd: float | None = 3.0
+    timeout: int = 600
     allow_cmds: tuple[tuple[str, ...], ...] = ()
 
 
@@ -164,6 +166,8 @@ def build_options(config: VerifierConfig, denied: list[str]) -> ClaudeAgentOptio
         model=config.model,
         effort=config.effort,  # type: ignore[arg-type]
         cwd=config.cwd,
+        # "@path" text in the task or claim must not load files into the conversation.
+        verbatim_prompts=True,
         # Only these tools exist for the verifier. No Write, Edit, Agent or web tools.
         tools=[*READ_ONLY_TOOLS, "Bash"],
         allowed_tools=READ_ONLY_TOOLS,
@@ -190,11 +194,15 @@ async def verify(task: str, claim: str, config: VerifierConfig) -> Report:
     result: ResultMessage | None = None
 
     log.info("verification start: cwd=%s model=%s", config.cwd, config.model)
-    async with ClaudeSDKClient(options=options) as client:
-        await client.query(build_prompt(task, claim))
-        async for message in client.receive_response():
-            if isinstance(message, ResultMessage):
-                result = message
+    try:
+        async with asyncio.timeout(config.timeout):
+            async with ClaudeSDKClient(options=options) as client:
+                await client.query(build_prompt(task, claim))
+                async for message in client.receive_response():
+                    if isinstance(message, ResultMessage):
+                        result = message
+    except TimeoutError as exc:
+        raise VerifierError(f"the agent did not finish within {config.timeout} seconds") from exc
 
     if result is None:
         raise VerifierError("the agent ended without a result message")

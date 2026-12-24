@@ -2,8 +2,11 @@
 
   verifier run --task "..." --claim "..."   one verification, prints a report
   verifier stop-hook                        Claude Code Stop hook (JSON on stdin)
+  verifier findings --findings f.json       verify review findings for a pull request (CI)
+  verifier override --sha ... --reason ...  record a human override of a block
 
 Exit codes for `run`: 0 verified, 1 failed, 2 unsure, 3 verifier error.
+Exit codes for `findings`: 0 verified, 1 changes requested, 2 blocked.
 """
 
 from __future__ import annotations
@@ -19,6 +22,18 @@ from pathlib import Path
 from typing import Any
 
 from .agent import Report, VerifierConfig, VerifierError, verify
+from .checks import SandboxConfig
+from .findings import SEVERITY_ORDER
+from .locked import LockedConfig
+from .pipeline import (
+    EXIT_CODES as FINDINGS_EXIT_CODES,
+    PipelineConfig,
+    append_run_log,
+    override_record,
+    render_summary,
+    run_pipeline,
+    run_record,
+)
 from .policy import parse_allow_cmds
 
 log = logging.getLogger("verifier_agent")
@@ -84,6 +99,10 @@ def cmd_run(args: argparse.Namespace) -> int:
         report = asyncio.run(verify(args.task, claim, _config(args, cwd)))
     except VerifierError as exc:
         print(f"verifier: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+    except Exception as exc:  # noqa: BLE001 - a crash must not read as "failed" (exit 1)
+        log.exception("verifier crashed")
+        print(f"verifier: {type(exc).__name__}: {exc}", file=sys.stderr)
         return EXIT_ERROR
     save_report(report, "run")
     print(json.dumps(report.to_dict(), indent=2) if args.json else render(report))
@@ -193,6 +212,86 @@ def cmd_stop_hook(args: argparse.Namespace) -> int:
     return 0
 
 
+# --- Findings pipeline (CI) --------------------------------------------------
+
+EXIT_BLOCKED = FINDINGS_EXIT_CODES["blocked"]
+
+
+def _log_path(args: argparse.Namespace) -> Path:
+    return Path(args.log_file) if args.log_file else state_dir() / "runs.jsonl"
+
+
+def cmd_findings(args: argparse.Namespace) -> int:
+    """Verify findings and decide. Anything unexpected ends as blocked (exit 2)."""
+    try:
+        root = Path(args.cwd).resolve()
+        if not root.is_dir():
+            print(f"verifier: not a directory: {root}", file=sys.stderr)
+            return EXIT_BLOCKED
+        agent = LockedConfig()
+        if args.model:
+            agent.model = args.model
+        if args.max_budget_usd is not None:
+            agent.max_budget_usd = args.max_budget_usd
+        if args.agent_timeout is not None:
+            agent.timeout = args.agent_timeout
+        sandbox = SandboxConfig(
+            prefix=tuple(args.sandbox_prefix) if args.sandbox_prefix else None,
+            allow_unsandboxed=args.unsafe_no_sandbox,
+            python=args.sandbox_python,
+            timeout=args.check_timeout,
+        )
+        config = PipelineConfig(
+            root=root,
+            findings_files=[Path(p) for p in args.findings or []],
+            semgrep_files=[Path(p) for p in args.semgrep or []],
+            expected_sha=args.sha,
+            sandbox=sandbox,
+            agent=agent,
+            serious=args.serious,
+            fail_on=args.fail_on,
+        )
+        report = asyncio.run(run_pipeline(config))
+        summary = render_summary(report)
+        payload = json.dumps(report.model_dump(), indent=2)
+        if args.report_out:
+            out = Path(args.report_out)
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text(payload, encoding="utf-8")
+        if args.summary_out:
+            out = Path(args.summary_out)
+            out.parent.mkdir(parents=True, exist_ok=True)
+            with open(out, "a", encoding="utf-8") as stream:
+                stream.write(summary)
+        append_run_log(_log_path(args), run_record(report))
+        print(payload if args.json else summary)
+        return report.exit_code
+    except Exception as exc:  # noqa: BLE001 - never let a crash look like a pass or a plain failure
+        log.exception("findings pipeline crashed")
+        print(f"verifier: blocked by an internal error: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return EXIT_BLOCKED
+
+
+def cmd_override(args: argparse.Namespace) -> int:
+    """Record that a named person overrode a block for one commit. The caller sets the status."""
+    reason = args.reason.strip()
+    if len(reason) < 10:
+        print("verifier: give a reason of at least 10 characters", file=sys.stderr)
+        return 2
+    record = override_record(args.sha, args.actor, reason)
+    path = _log_path(args)
+    append_run_log(path, record)
+    print(json.dumps(record))
+    print(f"verifier: override recorded in {path}", file=sys.stderr)
+    return 0
+
+
+def _sha(value: str) -> str:
+    if len(value) != 40 or any(c not in "0123456789abcdef" for c in value):
+        raise argparse.ArgumentTypeError("expected a full 40-character lowercase commit id")
+    return value
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="verifier", description=__doc__.splitlines()[0])
     parser.add_argument("-v", "--verbose", action="store_true", help="log tool decisions to stderr")
@@ -222,7 +321,49 @@ def main(argv: list[str] | None = None) -> int:
     common(hook)
     hook.set_defaults(func=cmd_stop_hook)
 
+    find = sub.add_parser("findings", help="verify review findings and decide (CI)")
+    find.add_argument("--findings", action="append", metavar="FILE", help="findings JSON file (repeatable)")
+    find.add_argument("--semgrep", action="append", metavar="FILE", help="semgrep --json output (repeatable)")
+    find.add_argument("--sha", type=_sha, help="the commit CI expects; must match the findings and the checkout")
+    find.add_argument("--cwd", default=".", help="checkout of the reviewed commit")
+    find.add_argument("--model", help="model id (default: VERIFIER_MODEL or claude-opus-5-6)")
+    find.add_argument("--max-budget-usd", type=float, help="spend limit per agent run (default 2.0)")
+    find.add_argument("--agent-timeout", type=int, help="seconds allowed per agent run (default 600)")
+    find.add_argument("--serious", choices=SEVERITY_ORDER, default="high",
+                      help="an unclear finding at or above this severity blocks (default high)")
+    find.add_argument("--fail-on", choices=SEVERITY_ORDER, default="low",
+                      help="a confirmed finding at or above this severity requests changes (default low)")
+    find.add_argument("--check-timeout", type=int, default=120, help="seconds allowed per check")
+    find.add_argument("--sandbox-python", default="python3", help="python inside the sandbox")
+    find.add_argument("--unsafe-no-sandbox", action="store_true",
+                      help="run checks with no sandbox. They execute pull request code: local use only")
+    find.add_argument("--json", action="store_true", help="print the full report as JSON")
+    find.add_argument("--report-out", metavar="FILE", help="write the full JSON report here")
+    find.add_argument("--summary-out", metavar="FILE", help="append the Markdown summary here")
+    find.add_argument("--log-file", metavar="FILE", help="run log (default: state dir runs.jsonl)")
+    find.add_argument("--sandbox-prefix", nargs=argparse.REMAINDER, metavar="CMD",
+                      help="sandbox command placed before every check; must be the last option")
+    find.set_defaults(func=cmd_findings)
+
+    over = sub.add_parser("override", help="record a human override of a block")
+    over.add_argument("--sha", type=_sha, required=True)
+    over.add_argument("--actor", required=True, help="who is overriding")
+    over.add_argument("--reason", required=True)
+    over.add_argument("--log-file", metavar="FILE")
+    over.set_defaults(func=cmd_override)
+
+    # Everything after --sandbox-prefix is the sandbox command, taken as written
+    # (argparse would otherwise trip over a "--" inside it).
+    argv = list(sys.argv[1:] if argv is None else argv)
+    prefix: list[str] | None = None
+    if "--sandbox-prefix" in argv:
+        cut = argv.index("--sandbox-prefix")
+        argv, prefix = argv[:cut], argv[cut + 1:]
     args = parser.parse_args(argv)
+    if prefix is not None:
+        if args.command != "findings" or not prefix:
+            parser.error("--sandbox-prefix needs a command and only applies to 'findings'")
+        args.sandbox_prefix = prefix
     logging.basicConfig(
         level=logging.INFO if args.verbose else logging.WARNING,
         format="%(asctime)s %(name)s %(levelname)s %(message)s",
